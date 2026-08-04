@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Environment Variables - KHÔNG bao giờ push file này lên GitHub!
+.env
+.env.local
+.env.production
+
+# Logs
+*.log
+npm-debug.log*
+sync_log.json
+products_debug.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build outputs
+dist/
+build/
+
+# Temporary files
+*.tmp

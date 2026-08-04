@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: kho-new-era
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HARAVAN_CLIENT_ID
+        sync: false  # Nhập thủ công trên Render Dashboard
+      - key: HARAVAN_CLIENT_SECRET
+        sync: false
+      - key: HARAVAN_PRIVATE_TOKEN
+        sync: false
+      - key: KIOTVIET_CLIENT_ID
+        sync: false
+      - key: KIOTVIET_CLIENT_SECRET
+        sync: false
+      - key: KIOTVIET_RETAILER
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: WEBSITE_RESTRICTED_EMAILS
+        sync: false
