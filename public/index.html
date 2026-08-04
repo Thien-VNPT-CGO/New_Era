@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KiotViet Sync Dashboard – New Era</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        :root {
+            --bg: #0b0d14;
+            --surface: #13151f;
+            --surface2: #1c1f2e;
+            --surface3: #252837;
+            --border: #2a2d3e;
+            --accent: #7c6fff;
+            --accent2: #00d4aa;
+            --danger: #ff4d6d;
+            --warning: #f59e0b;
+            --success: #10b981;
+            --text: #e2e8f0;
+            --text2: #8892a4;
+            --text3: #525c6b;
+            --radius: 12px;
+        }
+        body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+
+        /* ======= NAV ======= */
+        .nav {
+            background: rgba(19,21,31,.95);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--border);
+            padding: 0 28px;
+            display: flex; align-items: center; gap: 12px;
+            height: 60px; position: sticky; top: 0; z-index: 200;
+        }
+        .nav-logo { font-size: 17px; font-weight: 800; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .nav-sep { flex: 1; }
+        .nav-link { color: var(--text2); text-decoration: none; font-size: 13px; font-weight: 500; padding: 7px 14px; border-radius: 8px; transition: all .2s; }
+        .nav-link:hover { background: var(--surface2); color: var(--text); }
+        .nav-link.active { background: rgba(124,111,255,.15); color: var(--accent); }
+
+        /* ======= LAYOUT ======= */
+        .container { max-width: 1400px; margin: 0 auto; padding: 28px 24px; }
+
+        /* ======= STAT CARDS ======= */
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap: 14px; margin-bottom: 28px; }
+        .stat-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 18px 20px;
+            position: relative; overflow: hidden;
+            transition: transform .2s, box-shadow .2s;
+        }
+        .stat-card:hover { transform: translateY(-3px); box-shadow: 0 12px 40px rgba(0,0,0,.4); }
+        .stat-card::before { content:''; position:absolute; top:0;left:0;right:0; height:3px; }
+        .stat-card.kv::before { background: linear-gradient(90deg,var(--accent),var(--accent2)); }
+        .stat-card.hv::before { background: linear-gradient(90deg,#f59e0b,#ef4444); }
+        .stat-card.ok::before  { background: var(--success); }
+        .stat-card.err::before { background: var(--danger); }
+        .stat-label { font-size: 10px; color: var(--text2); font-weight: 600; text-transform: uppercase; letter-spacing: .8px; margin-bottom: 8px; }
+        .stat-value { font-size: 30px; font-weight: 800; line-height: 1; }
+        .stat-sub { font-size: 11px; color: var(--text3); margin-top: 6px; display: flex; align-items: center; gap: 5px; }
+        .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+        .dot-on  { background: var(--success); box-shadow: 0 0 6px var(--success); animation: pulse 2s infinite; }
+        .dot-off { background: var(--danger); }
+        @keyframes pulse { 0%,100%{opacity:1}50%{opacity:.3} }
+
+        /* ======= TABS ======= */
+        .tabs { display: flex; gap: 4px; margin-bottom: 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; width: fit-content; }
+        .tab { padding: 7px 18px; border-radius: 7px; font-size: 13px; font-weight: 500; cursor: pointer; color: var(--text2); border: none; background: none; transition: all .2s; }
+        .tab:hover { color: var(--text); }
+        .tab.active { background: var(--surface3); color: var(--text); font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+
+        /* ======= TOOLBAR ======= */
+        .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
+        .toolbar-title { font-size: 15px; font-weight: 700; flex: 1; min-width: 120px; }
+        .search-input {
+            flex: 1; min-width: 220px; max-width: 360px;
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 9px; color: var(--text); padding: 9px 14px 9px 36px;
+            font-size: 13px; font-family: inherit; outline: none; transition: border .2s;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238892a4' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.35-4.35'/%3E%3C/svg%3E");
+            background-repeat: no-repeat; background-position: 12px center;
+        }
+        .search-input:focus { border-color: var(--accent); }
+        .search-input::placeholder { color: var(--text3); }
+        .select-input {
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 9px; color: var(--text); padding: 9px 14px;
+            font-size: 13px; font-family: inherit; outline: none; cursor: pointer;
+        }
+
+        /* ======= BUTTONS ======= */
+        .btn { display:inline-flex; align-items:center; gap:6px; padding:8px 18px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; border:none; transition:all .2s; white-space:nowrap; }
+        .btn:disabled { opacity:.45; cursor:not-allowed; }
+        .btn-primary { background:var(--accent); color:#fff; }
+        .btn-primary:hover:not(:disabled) { background:#6a5ee8; transform:translateY(-1px); }
+        .btn-success { background:var(--success); color:#fff; }
+        .btn-success:hover:not(:disabled) { background:#0ea272; }
+        .btn-danger  { background:var(--danger); color:#fff; }
+        .btn-danger:hover:not(:disabled)  { background:#e03457; }
+        .btn-ghost { background:var(--surface2); color:var(--text2); border:1px solid var(--border); }
+        .btn-ghost:hover:not(:disabled) { color:var(--text); border-color:#404560; }
+        .btn-sm { padding:5px 12px; font-size:12px; }
+
+        /* ======= PRODUCT GRID ======= */
+        .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+        .product-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            overflow: hidden;
+            transition: transform .2s, box-shadow .25s, border-color .2s;
+            cursor: default;
+        }
+        .product-card:hover { transform: translateY(-4px); box-shadow: 0 16px 40px rgba(0,0,0,.5); border-color: #3d4160; }
+        .product-img-wrap { position: relative; aspect-ratio: 1; background: var(--surface2); overflow: hidden; }
+        .product-img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .35s; }
+        .product-card:hover .product-img { transform: scale(1.06); }
+        .no-img { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 48px; color: var(--text3); }
+        .product-img-badge {
+            position: absolute; top: 8px; right: 8px;
+            background: rgba(0,0,0,.7); backdrop-filter: blur(6px);
+            border-radius: 6px; padding: 3px 8px;
+            font-size: 10px; font-weight: 700; color: var(--text2);
+        }
+        .product-status-badge {
+            position: absolute; top: 8px; left: 8px;
+            border-radius: 6px; padding: 3px 8px;
+            font-size: 10px; font-weight: 700;
+        }
+        .stock-ok   { background: rgba(16,185,129,.2); color: var(--success); }
+        .stock-low  { background: rgba(245,158,11,.2); color: var(--warning); }
+        .stock-zero { background: rgba(255,77,109,.15); color: var(--danger); }
+
+        .product-body { padding: 14px; }
+        .product-name { font-size: 13px; font-weight: 700; line-height: 1.4; margin-bottom: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .product-brand { font-size: 11px; color: var(--accent2); font-weight: 600; text-transform: uppercase; letter-spacing: .4px; margin-bottom: 10px; }
+        .product-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+        .meta-item { background: var(--surface2); border-radius: 8px; padding: 8px 10px; }
+        .meta-label { font-size: 10px; color: var(--text3); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+        .meta-value { font-size: 14px; font-weight: 700; margin-top: 2px; }
+        .meta-value.price   { color: var(--text); }
+        .meta-value.cost    { color: var(--accent2); }
+        .meta-value.stock-v { color: var(--success); }
+        .product-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+        .tag { font-size: 10px; font-weight: 500; padding: 3px 8px; border-radius: 20px; background: rgba(124,111,255,.12); color: var(--accent); }
+        .product-sku { font-size: 10px; color: var(--text3); font-family: monospace; margin-bottom: 12px; }
+        .product-footer { display: flex; gap: 6px; }
+        .product-footer .btn { flex: 1; justify-content: center; }
+
+        /* ======= TABLE (logs) ======= */
+        .table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+        table { width: 100%; border-collapse: collapse; }
+        thead { background: var(--surface2); }
+        th { padding: 10px 14px; font-size: 10px; text-transform: uppercase; letter-spacing: .7px; color: var(--text2); font-weight: 700; text-align: left; border-bottom: 1px solid var(--border); }
+        td { padding: 11px 14px; font-size: 13px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+        tr:last-child td { border-bottom: none; }
+        tbody tr:hover { background: rgba(255,255,255,.025); }
+
+        /* ======= BADGE ======= */
+        .badge { display:inline-block; padding:3px 9px; border-radius:20px; font-size:11px; font-weight:600; }
+        .badge-success { background:rgba(16,185,129,.15); color:var(--success); }
+        .badge-error   { background:rgba(255,77,109,.15); color:var(--danger); }
+        .badge-info    { background:rgba(124,111,255,.15); color:var(--accent); }
+        .badge-warn    { background:rgba(245,158,11,.15); color:var(--warning); }
+
+        /* ======= LOG PANEL ======= */
+        .log-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); max-height: 500px; overflow-y: auto; }
+        .log-item { display:flex; align-items:flex-start; gap:12px; padding:10px 16px; border-bottom:1px solid var(--border); font-size:12px; }
+        .log-item:last-child { border-bottom:none; }
+        .log-time { color:var(--text3); white-space:nowrap; min-width:75px; padding-top:2px; }
+        .log-content { flex:1; }
+        .log-sku { font-weight:700; color:var(--accent); font-family:monospace; margin-right:6px; }
+        .log-msg { color:var(--text2); }
+        .log-cost { color:var(--accent2); font-weight:700; white-space:nowrap; font-size:11px; }
+
+        /* ======= WEBHOOK PANEL ======= */
+        .webhook-info { background: linear-gradient(135deg,rgba(124,111,255,.08),rgba(0,212,170,.05)); border: 1px solid rgba(124,111,255,.25); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+        .webhook-url-box { background: var(--surface3); border-radius: 8px; padding: 10px 14px; font-family: monospace; font-size: 12px; color: var(--accent2); word-break: break-all; margin-top: 8px; }
+        .wh-note { font-size: 12px; color: var(--text2); margin-top: 10px; line-height: 1.7; }
+        .how-it-works { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 18px; }
+        .how-title { font-size: 14px; font-weight: 700; margin-bottom: 12px; }
+        .how-step { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--border); }
+        .how-step:last-child { border-bottom: none; }
+        .how-num { width: 26px; height: 26px; border-radius: 50%; background: rgba(124,111,255,.15); color: var(--accent); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; }
+        .how-text { font-size: 13px; color: var(--text2); line-height: 1.6; }
+        .how-text strong { color: var(--text); }
+
+        /* ======= PAGINATION ======= */
+        .pagination { display: flex; justify-content: space-between; align-items: center; margin-top: 20px; flex-wrap: wrap; gap: 10px; }
+        .page-info { font-size: 13px; color: var(--text2); }
+
+        /* ======= MODAL ======= */
+        .modal-overlay { position:fixed;inset:0;background:rgba(0,0,0,.75);display:flex;align-items:center;justify-content:center;z-index:999;padding:20px; }
+        .modal-overlay.hidden { display:none; }
+        .modal { background:var(--surface);border:1px solid var(--border);border-radius:16px;width:100%;max-width:520px;padding:28px; }
+        .modal-title { font-size:17px;font-weight:700;margin-bottom:12px; }
+        .modal-body { font-size:14px;color:var(--text2);line-height:1.7; }
+        .modal-actions { display:flex;gap:10px;justify-content:flex-end;margin-top:24px; }
+
+        /* ======= TOAST ======= */
+        .toast-area { position:fixed;top:70px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:8px;pointer-events:none; }
+        .toast { padding:12px 18px;border-radius:10px;font-size:13px;font-weight:500;animation:slideIn .3s ease;min-width:260px;pointer-events:all; }
+        .toast-success { background:#10b98120;border:1px solid var(--success);color:var(--success); }
+        .toast-error   { background:#ff4d6d20;border:1px solid var(--danger);color:var(--danger); }
+        .toast-info    { background:rgba(124,111,255,.2);border:1px solid var(--accent);color:var(--accent); }
+        @keyframes slideIn { from{transform:translateX(20px);opacity:0}to{transform:translateX(0);opacity:1} }
+
+        /* ======= MISC ======= */
+        .empty-state { text-align:center;padding:60px 24px;color:var(--text2); }
+        .empty-icon { font-size:42px;margin-bottom:12px; }
+        .empty-text { font-size:14px; }
+        .spinner { display:inline-block;width:18px;height:18px;border:2px solid rgba(255,255,255,.2);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite; }
+        @keyframes spin{to{transform:rotate(360deg)}}
+        .sync-progress { display:none;background:rgba(124,111,255,.08);border:1px solid rgba(124,111,255,.2);border-radius:10px;padding:14px 18px;margin-bottom:16px; }
+        .sync-progress.show { display:block; }
+        .progress-bar { height:5px;background:var(--surface3);border-radius:3px;overflow:hidden;margin-top:8px; }
+        .progress-fill { height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:3px;transition:width .4s ease; }
+    </style>
+</head>
+<body>
+
+<nav class="nav">
+    <span class="nav-logo">⚡ KiotViet Sync</span>
+    <div class="nav-sep"></div>
+    <a href="/" class="nav-link">← Kho Hàng</a>
+    <a href="/kiotviet.html" class="nav-link active">KiotViet Dashboard</a>
+</nav>
+
+<div class="toast-area" id="toastArea"></div>
+
+<div class="modal-overlay hidden" id="confirmModal">
+    <div class="modal">
+        <div class="modal-title" id="modalTitle"></div>
+        <div class="modal-body" id="modalBody"></div>
+        <div class="modal-actions">
+            <button class="btn btn-ghost" onclick="closeModal()">Hủy</button>
+            <button class="btn btn-primary" id="modalConfirmBtn">Xác nhận</button>
+        </div>
+    </div>
+</div>
+
+<div class="container">
+
+    <!-- STATS -->
+    <div class="stats-grid">
+        <div class="stat-card kv">
+            <div class="stat-label">KiotViet</div>
+            <div class="stat-value" id="kvTotal">—</div>
+            <div class="stat-sub"><span class="dot dot-off" id="kvDot"></span><span id="kvStatus">Đang kết nối...</span></div>
+        </div>
+        <div class="stat-card hv">
+            <div class="stat-label">Trên Haravan</div>
+            <div class="stat-value" id="hvTotal">—</div>
+            <div class="stat-sub">Sản phẩm đã đồng bộ</div>
+        </div>
+        <div class="stat-card ok">
+            <div class="stat-label">Thành công</div>
+            <div class="stat-value" id="syncSuccess">0</div>
+            <div class="stat-sub">Lần đồng bộ</div>
+        </div>
+        <div class="stat-card err">
+            <div class="stat-label">Lỗi</div>
+            <div class="stat-value" id="syncError">0</div>
+            <div class="stat-sub">Cần xử lý</div>
+        </div>
+    </div>
+
+    <!-- TABS -->
+    <div class="tabs">
+        <button class="tab active" onclick="switchTab('products',this)">📦 Sản phẩm</button>
+        <button class="tab" onclick="switchTab('logs',this)">📋 Lịch sử</button>
+        <button class="tab" onclick="switchTab('webhooks',this)">🔔 Webhook</button>
+    </div>
+
+    <!-- ===== PRODUCTS ===== -->
+    <div id="tab-products">
+        <div class="toolbar">
+            <div class="toolbar-title">Danh sách sản phẩm KiotViet</div>
+            <input type="text" class="search-input" id="searchInput" placeholder="Tìm tên, SKU, thương hiệu..." oninput="filterProducts()">
+            <select class="select-input" id="sortSelect" onchange="filterProducts()">
+                <option value="default">Sắp xếp mặc định</option>
+                <option value="name_asc">Tên A→Z</option>
+                <option value="price_desc">Giá bán cao→thấp</option>
+                <option value="cost_desc">Giá vốn cao→thấp</option>
+                <option value="stock_desc">Tồn kho cao→thấp</option>
+            </select>
+            <button class="btn btn-ghost" onclick="loadProducts()">🔄</button>
+            <button class="btn btn-success" id="syncAllBtn" onclick="openModal('syncAll')">⚡ Đồng bộ tất cả</button>
+        </div>
+
+        <div class="sync-progress" id="syncProgress">
+            <div style="font-size:13px;font-weight:600;">🔄 Đang đồng bộ trong nền — <span id="progressText"></span></div>
+            <div class="progress-bar"><div class="progress-fill" id="progressFill" style="width:30%"></div></div>
+        </div>
+
+        <div id="productGrid">
+            <div class="empty-state"><div class="spinner"></div><br/><br/>Đang tải từ KiotViet...</div>
+        </div>
+
+        <div class="pagination">
+            <div class="page-info" id="pageInfo"></div>
+            <div style="display:flex;gap:8px;">
+                <button class="btn btn-ghost btn-sm" id="prevBtn" onclick="changePage(-1)" disabled>← Trước</button>
+                <button class="btn btn-ghost btn-sm" id="nextBtn" onclick="changePage(1)">Tiếp →</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== LOGS ===== -->
+    <div id="tab-logs" style="display:none;">
+        <div class="toolbar">
+            <div class="toolbar-title">Lịch sử đồng bộ</div>
+            <button class="btn btn-ghost" onclick="loadLogs()">🔄 Làm mới</button>
+            <button class="btn btn-danger btn-sm" onclick="clearLogs()">🗑 Xóa log</button>
+        </div>
+        <div class="log-panel" id="logPanel">
+            <div class="empty-state"><div class="empty-icon">📭</div><div class="empty-text">Chưa có lịch sử</div></div>
+        </div>
+    </div>
+
+    <!-- ===== WEBHOOKS ===== -->
+    <div id="tab-webhooks" style="display:none;">
+        <div class="toolbar">
+            <div class="toolbar-title">🔔 Webhook KiotViet</div>
+            <button class="btn btn-ghost" onclick="loadWebhooks()">🔄 Làm mới</button>
+            <button class="btn btn-success" onclick="reRegisterWebhooks()">➕ Đăng ký lại</button>
+        </div>
+
+        <div class="webhook-info">
+            <div style="font-size:13px;font-weight:700;color:var(--accent);">📡 Webhook Endpoint đang nhận dữ liệu từ KiotViet:</div>
+            <div class="webhook-url-box" id="webhookUrlBox">Đang tải...</div>
+            <div class="wh-note">
+                ⚠️ <strong>Quan trọng:</strong> Mỗi lần restart server, Ngrok có thể thay URL. Sau khi restart hãy bấm <strong>"Đăng ký lại"</strong> để cập nhật URL mới cho KiotViet.
+            </div>
+        </div>
+
+        <div class="table-wrap" id="webhooksTable">
+            <div class="empty-state"><div class="spinner"></div></div>
+        </div>
+
+        <div class="how-it-works">
+            <div class="how-title">📖 Cách hoạt động tự động</div>
+            <div class="how-step">
+                <div class="how-num">1</div>
+                <div class="how-text"><strong>Nhân viên cập nhật</strong> sản phẩm/tồn kho trên KiotViet (thêm mới, sửa giá, nhập hàng...)</div>
+            </div>
+            <div class="how-step">
+                <div class="how-num">2</div>
+                <div class="how-text">KiotViet <strong>bắn dữ liệu về Webhook URL</strong> của hệ thống này ngay lập tức (real-time)</div>
+            </div>
+            <div class="how-step">
+                <div class="how-num">3</div>
+                <div class="how-text">Hệ thống <strong>đồng bộ tự động lên Haravan</strong>: tên, giá bán, và <strong>giá vốn</strong> (lưu riêng, không ảnh hưởng Haravan)</div>
+            </div>
+            <div class="how-step">
+                <div class="how-num">4</div>
+                <div class="how-text"><strong>Webhook types đang theo dõi:</strong>
+                    <span class="badge badge-info" style="margin-left:6px;">🏷️ product</span>
+                    <span class="badge badge-info" style="margin-left:4px;">📦 stockRemain</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+// ===================== STATE =====================
+let allProducts = [];
+let filteredProducts = [];
+let currentPage = 1;
+const PAGE_SIZE = 24; // chia đều grid 4 cột
+let kvTotal = 0;
+let pendingAction = null;
+
+// ===================== INIT =====================
+document.addEventListener('DOMContentLoaded', () => {
+    checkStatus();
+    loadProducts();
+    loadLogs();
+});
+
+// ===================== STATUS =====================
+async function checkStatus() {
+    try {
+        const r = await fetch('/api/kiotviet/status');
+        const d = await r.json();
+        kvTotal = d.total_products || 0;
+        document.getElementById('kvTotal').textContent = kvTotal.toLocaleString('vi-VN');
+        document.getElementById('kvStatus').textContent = d.connected ? 'Đang hoạt động' : 'Lỗi kết nối';
+        document.getElementById('kvDot').className = 'dot ' + (d.connected ? 'dot-on' : 'dot-off');
+    } catch(e) {
+        document.getElementById('kvStatus').textContent = 'Lỗi kết nối';
+    }
+}
+
+// ===================== PRODUCTS =====================
+async function loadProducts(page = 1) {
+    currentPage = page;
+    const grid = document.getElementById('productGrid');
+    grid.innerHTML = '<div class="empty-state"><div class="spinner"></div><br/><br/>Đang tải từ KiotViet...</div>';
+
+    try {
+        const res = await fetch(`/api/kiotviet/products?page=${page}&pageSize=${PAGE_SIZE}`);
+        const data = await res.json();
+        allProducts = (data.data || []);
+        filteredProducts = [...allProducts];
+
+        const total = data.total || 0;
+        document.getElementById('pageInfo').textContent = `Trang ${page}/${Math.ceil(total/PAGE_SIZE)} · ${total.toLocaleString('vi-VN')} sản phẩm`;
+        document.getElementById('prevBtn').disabled = page <= 1;
+        document.getElementById('nextBtn').disabled = page * PAGE_SIZE >= total;
+
+        filterProducts();
+    } catch(e) {
+        grid.innerHTML = `<div class="empty-state"><div class="empty-icon">❌</div><div class="empty-text">${e.message}</div></div>`;
+    }
+}
+
+function changePage(d) { loadProducts(currentPage + d); }
+
+function filterProducts() {
+    const q   = document.getElementById('searchInput').value.toLowerCase().trim();
+    const sort = document.getElementById('sortSelect').value;
+
+    filteredProducts = allProducts.filter(p => {
+        if (!q) return true;
+        return (p.name||'').toLowerCase().includes(q)
+            || (p.code||'').toLowerCase().includes(q)
+            || (p.tradeMarkName||'').toLowerCase().includes(q)
+            || (p.categoryName||'').toLowerCase().includes(q);
+    });
+
+    if (sort === 'name_asc')    filteredProducts.sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+    if (sort === 'price_desc')  filteredProducts.sort((a,b)=>(b.basePrice||0)-(a.basePrice||0));
+    if (sort === 'cost_desc')   filteredProducts.sort((a,b)=>getCost(b)-getCost(a));
+    if (sort === 'stock_desc')  filteredProducts.sort((a,b)=>getStock(b)-getStock(a));
+
+    renderProducts();
+}
+
+const getCost  = p => (p.inventories && p.inventories[0]) ? (p.inventories[0].cost  || 0) : 0;
+const getStock = p => (p.inventories && p.inventories[0]) ? (p.inventories[0].onHand|| 0) : 0;
+
+function renderProducts() {
+    const grid = document.getElementById('productGrid');
+    if (!filteredProducts.length) {
+        grid.innerHTML = '<div class="empty-state"><div class="empty-icon">🔍</div><div class="empty-text">Không tìm thấy sản phẩm</div></div>';
+        return;
+    }
+    grid.innerHTML = `<div class="product-grid">${filteredProducts.map(p => productCardHTML(p)).join('')}</div>`;
+}
+
+function productCardHTML(p) {
+    const cost  = getCost(p);
+    const stock = getStock(p);
+
+    // Xử lý ảnh: images là mảng string URL
+    const imgUrl = (p.images && p.images.length > 0)
+        ? (typeof p.images[0] === 'string' ? p.images[0] : (p.images[0].url || null))
+        : null;
+    const imgHTML = imgUrl
+        ? `<img class="product-img" src="${escHtml(imgUrl)}" alt="${escHtml(p.name||'')}" loading="lazy" onerror="this.parentElement.innerHTML='<div class=no-img>🖼️</div>'">`
+        : `<div class="no-img">🖼️</div>`;
+
+    // Stock badge
+    const stockBadge = stock > 10
+        ? `<span class="product-status-badge stock-ok">${stock} còn</span>`
+        : stock > 0
+        ? `<span class="product-status-badge stock-low">${stock} còn</span>`
+        : `<span class="product-status-badge stock-zero">Hết hàng</span>`;
+
+    // Số ảnh
+    const imgCount = (p.images && p.images.length) || 0;
+
+    // Attributes → tags
+    const attrs = (p.attributes || []).map(a => `<span class="tag">${escHtml(a.attributeValue||'')}</span>`).join('');
+
+    return `<div class="product-card">
+        <div class="product-img-wrap">
+            ${imgHTML}
+            ${stockBadge}
+            ${imgCount > 1 ? `<span class="product-img-badge">🖼 ${imgCount}</span>` : ''}
+        </div>
+        <div class="product-body">
+            <div class="product-name">${escHtml(p.name||'Không có tên')}</div>
+            <div class="product-brand">${escHtml(p.tradeMarkName||'')} ${p.categoryName ? '· '+escHtml(p.categoryName) : ''}</div>
+            ${attrs ? `<div class="product-tags">${attrs}</div>` : ''}
+            <div class="product-meta">
+                <div class="meta-item">
+                    <div class="meta-label">Giá bán</div>
+                    <div class="meta-value price">${fmtVND(p.basePrice)}</div>
+                </div>
+                <div class="meta-item">
+                    <div class="meta-label">Giá vốn</div>
+                    <div class="meta-value cost">${cost ? fmtVND(cost) : '—'}</div>
+                </div>
+            </div>
+            <div class="product-sku">SKU: ${escHtml(p.code||'N/A')}</div>
+            <div class="product-footer">
+                <button class="btn btn-primary btn-sm" onclick="syncOne(${p.id},'${escHtml((p.name||'').replace(/'/g,""))}')">
+                    ⚡ Sync
+                </button>
+                <button class="btn btn-ghost btn-sm" onclick="viewDetail(${p.id})" title="Chi tiết">
+                    🔍
+                </button>
+            </div>
+        </div>
+    </div>`;
+}
+
+// ===================== SYNC =====================
+async function syncOne(kvId, name) {
+    showToast(`⚡ Đang sync: ${name}...`, 'info', 3000);
+    try {
+        const res = await fetch('/api/kiotviet/sync/one', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kiotviet_id: kvId })
+        });
+        const d = await res.json();
+        if (d.success) {
+            showToast(`✅ ${d.action === 'created' ? 'Tạo mới' : 'Cập nhật'} thành công: ${name}`, 'success');
+            document.getElementById('syncSuccess').textContent = parseInt(document.getElementById('syncSuccess').textContent||0)+1;
+            loadLogs();
+        } else {
+            showToast('❌ ' + (d.error || 'Lỗi không xác định'), 'error');
+        }
+    } catch(e) { showToast('❌ Lỗi: '+e.message, 'error'); }
+}
+
+async function viewDetail(kvId) {
+    showToast('🔍 Đang tải chi tiết...', 'info', 2000);
+    try {
+        const res = await fetch('/api/kiotviet/products/'+kvId);
+        const d = await res.json();
+        const p = d;
+        const cost  = (p.inventories && p.inventories[0]) ? p.inventories[0].cost : 0;
+        const stock = (p.inventories && p.inventories[0]) ? p.inventories[0].onHand : 0;
+        document.getElementById('modalTitle').textContent = p.name || 'Chi tiết sản phẩm';
+        document.getElementById('modalBody').innerHTML = `
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px;">
+                <div><span style="color:var(--text3);font-size:11px;">SKU</span><div style="font-family:monospace;color:var(--accent);">${escHtml(p.code||'')}</div></div>
+                <div><span style="color:var(--text3);font-size:11px;">Master Code</span><div style="font-family:monospace;color:var(--accent);">${escHtml(p.masterCode||'N/A')}</div></div>
+                <div><span style="color:var(--text3);font-size:11px;">Thương hiệu</span><div>${escHtml(p.tradeMarkName||'')}</div></div>
+                <div><span style="color:var(--text3);font-size:11px;">Danh mục</span><div>${escHtml(p.categoryName||'')}</div></div>
+                <div><span style="color:var(--text3);font-size:11px;">Giá bán</span><div style="font-weight:700;font-size:16px;">${fmtVND(p.basePrice)}</div></div>
+                <div><span style="color:var(--text3);font-size:11px;">Giá vốn</span><div style="font-weight:700;font-size:16px;color:var(--accent2);">${cost ? fmtVND(cost) : '—'}</div></div>
+                <div><span style="color:var(--text3);font-size:11px;">Tồn kho</span><div style="font-weight:700;color:${stock>0?'var(--success)':'var(--danger)'};">${stock}</div></div>
+                <div><span style="color:var(--text3);font-size:11px;">Thuộc tính</span><div>${(p.attributes||[]).map(a=>a.attributeValue).join(', ')||'—'}</div></div>
+            </div>
+            <div style="font-size:11px;color:var(--text3);margin-top:6px;">Cập nhật: ${p.modifiedDate ? new Date(p.modifiedDate).toLocaleString('vi-VN') : '—'}</div>
+        `;
+        document.getElementById('modalConfirmBtn').textContent = '⚡ Sync ngay';
+        document.getElementById('modalConfirmBtn').onclick = () => { closeModal(); syncOne(kvId, p.name); };
+        document.getElementById('confirmModal').classList.remove('hidden');
+    } catch(e) { showToast('❌ '+e.message, 'error'); }
+}
+
+function openModal(action) {
+    pendingAction = action;
+    if (action === 'syncAll') {
+        document.getElementById('modalTitle').textContent = '⚡ Đồng bộ toàn bộ sản phẩm';
+        document.getElementById('modalBody').innerHTML = `Hệ thống sẽ tải <strong>${kvTotal.toLocaleString('vi-VN')} sản phẩm</strong> từ KiotViet, gom nhóm theo biến thể và đồng bộ toàn bộ lên Haravan. Quá trình chạy <strong>nền</strong> và có thể mất vài phút.`;
+        document.getElementById('modalConfirmBtn').textContent = '🚀 Bắt đầu';
+        document.getElementById('modalConfirmBtn').onclick = () => { closeModal(); doSyncAll(); };
+    }
+    document.getElementById('confirmModal').classList.remove('hidden');
+}
+
+async function doSyncAll() {
+    const btn = document.getElementById('syncAllBtn');
+    btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Đang xử lý...';
+    document.getElementById('syncProgress').classList.add('show');
+    document.getElementById('progressText').textContent = 'Đang gửi lệnh...';
+    try {
+        await fetch('/api/kiotviet/sync/all', { method: 'POST' });
+        showToast('🚀 Đồng bộ đang chạy trong nền!', 'info', 6000);
+        document.getElementById('progressText').textContent = 'Đang chạy — xem tab Lịch sử để theo dõi';
+        let n = 0;
+        const iv = setInterval(() => { loadLogs(); n++; if(n>=30) clearInterval(iv); }, 5000);
+    } catch(e) { showToast('❌ '+e.message, 'error'); }
+    finally { setTimeout(() => { btn.disabled=false; btn.innerHTML='⚡ Đồng bộ tất cả'; }, 3000); }
+}
+
+// ===================== LOGS =====================
+async function loadLogs() {
+    try {
+        const r = await fetch('/api/kiotviet/logs?limit=100');
+        const d = await r.json();
+        renderLogs(d.logs || []);
+        const ok  = (d.logs||[]).filter(l=>l.status==='success').length;
+        const err = (d.logs||[]).filter(l=>l.status==='error').length;
+        document.getElementById('syncSuccess').textContent = ok;
+        document.getElementById('syncError').textContent   = err;
+        // Haravan count = unique success products
+        const unique = new Set((d.logs||[]).filter(l=>l.status==='success').map(l=>l.sku));
+        document.getElementById('hvTotal').textContent = unique.size;
+    } catch(e) {}
+}
+
+function renderLogs(logs) {
+    const el = document.getElementById('logPanel');
+    if (!logs.length) { el.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div><div class="empty-text">Chưa có lịch sử</div></div>'; return; }
+    const actionLabel = { create:'Tạo mới', update:'Cập nhật', sync:'Đồng bộ' };
+    el.innerHTML = logs.map(l => {
+        const time = new Date(l.time).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+        const bc   = l.status==='success' ? 'badge-success' : l.status==='error' ? 'badge-error' : 'badge-warn';
+        return `<div class="log-item">
+            <span class="log-time">${time}</span>
+            <div class="log-content">
+                <span class="log-sku">${escHtml(l.sku||'')}</span>
+                <span class="badge ${bc}" style="margin-right:6px;">${actionLabel[l.action]||l.action}</span>
+                <span class="log-msg">${escHtml(l.message||'')}</span>
+            </div>
+            ${l.kv_cost ? `<span class="log-cost">${fmtVND(l.kv_cost)}</span>` : ''}
+        </div>`;
+    }).join('');
+}
+
+async function clearLogs() {
+    if (!confirm('Xóa toàn bộ log?')) return;
+    await fetch('/api/kiotviet/logs', { method: 'DELETE' });
+    loadLogs();
+    showToast('🗑 Đã xóa log', 'info');
+}
+
+// ===================== WEBHOOKS =====================
+async function loadWebhooks() {
+    document.getElementById('webhookUrlBox').textContent = window.location.origin + '/api/kiotviet/webhook';
+    try {
+        const r = await fetch('/api/kiotviet/webhooks');
+        const d = await r.json();
+        const whs = d.data || [];
+        const el  = document.getElementById('webhooksTable');
+        if (!whs.length) {
+            el.innerHTML = `<div class="empty-state">
+                <div class="empty-icon">📭</div>
+                <div class="empty-text">Chưa có webhook nào. Bấm <strong>"Đăng ký lại"</strong> để kết nối.</div>
+            </div>`;
+            return;
+        }
+        const tl = { product:'🏷️ Sản phẩm', stockRemain:'📦 Tồn kho' };
+        el.innerHTML = `<table><thead><tr>
+            <th>ID</th><th>Loại</th><th>URL Nhận</th><th>Trạng thái</th><th></th>
+        </tr></thead><tbody>${whs.map(w=>`<tr>
+            <td style="font-family:monospace;font-size:11px;color:var(--text3);">${w.id||''}</td>
+            <td><span class="badge badge-info">${tl[w.type]||w.type}</span></td>
+            <td style="font-size:11px;color:var(--text2);word-break:break-all;">${escHtml(w.url||'')}</td>
+            <td><span class="dot dot-on" style="vertical-align:middle;"></span> Active</td>
+            <td><button class="btn btn-danger btn-sm" onclick="deleteWebhook('${w.id}')">🗑</button></td>
+        </tr>`).join('')}</tbody></table>`;
+    } catch(e) { document.getElementById('webhooksTable').innerHTML = '<div class="empty-state">❌ '+e.message+'</div>'; }
+}
+
+async function deleteWebhook(id) {
+    if (!confirm('Xóa webhook này?')) return;
+    await fetch('/api/kiotviet/webhooks/'+id, { method:'DELETE' });
+    showToast('🗑 Đã xóa', 'info');
+    loadWebhooks();
+}
+
+async function reRegisterWebhooks() {
+    showToast('🔄 Đang đăng ký lại...', 'info');
+    const r = await fetch('/api/kiotviet/webhooks/register', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ url: window.location.origin })
+    });
+    const d = await r.json();
+    const allOk = d.results && d.results.every(x=>x.status==='registered');
+    showToast(allOk ? '✅ Đã đăng ký webhook thành công!' : '⚠️ Có lỗi khi đăng ký', allOk?'success':'error');
+    setTimeout(loadWebhooks, 1000);
+}
+
+// ===================== TABS =====================
+function switchTab(name, btn) {
+    document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+    btn.classList.add('active');
+    ['products','logs','webhooks'].forEach(t => {
+        document.getElementById('tab-'+t).style.display = t===name ? '' : 'none';
+    });
+    if (name==='logs')     loadLogs();
+    if (name==='webhooks') loadWebhooks();
+}
+
+// ===================== MODAL =====================
+function closeModal() { document.getElementById('confirmModal').classList.add('hidden'); }
+document.getElementById('confirmModal').addEventListener('click', e => { if(e.target===e.currentTarget) closeModal(); });
+
+// ===================== UTILS =====================
+const fmtVND  = n => (n||0).toLocaleString('vi-VN') + 'đ';
+const escHtml = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+function showToast(msg, type='info', ms=4000) {
+    const el = Object.assign(document.createElement('div'),{className:`toast toast-${type}`,textContent:msg});
+    document.getElementById('toastArea').appendChild(el);
+    setTimeout(()=>el.remove(), ms);
+}
+</script>
+</body>
+</html>

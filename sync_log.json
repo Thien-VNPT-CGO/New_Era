@@ -1,0 +1,42 @@
+[
+  {
+    "time": "2026-07-18T03:02:15.144Z",
+    "sku": "SP000171",
+    "action": "update",
+    "status": "success",
+    "message": "Cập nhật: ÁO CHỐNG NẮNG LULU LEMON (4 biến thể)",
+    "kv_cost": 280000
+  },
+  {
+    "time": "2026-07-18T02:48:46.968Z",
+    "sku": "SPC000116",
+    "action": "sync",
+    "status": "error",
+    "message": "{\"errors\":\"Unprocessable Entity\"}",
+    "kv_cost": null
+  },
+  {
+    "time": "2026-07-18T02:48:34.679Z",
+    "sku": "SPC000116",
+    "action": "sync",
+    "status": "error",
+    "message": "{\"errors\":\"Unprocessable Entity\"}",
+    "kv_cost": null
+  },
+  {
+    "time": "2026-07-18T02:46:14.432Z",
+    "sku": "SPC000116",
+    "action": "sync",
+    "status": "error",
+    "message": "{\"errors\":\"Unprocessable Entity\"}",
+    "kv_cost": null
+  },
+  {
+    "time": "2026-07-18T02:39:31.037Z",
+    "sku": "SPC000116",
+    "action": "create",
+    "status": "success",
+    "message": "Tạo mới: ÁO CHỐNG NẮNG LULU LEMON (1 biến thể)",
+    "kv_cost": 280000
+  }
+]

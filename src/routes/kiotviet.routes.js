@@ -1,0 +1,610 @@
+/**
+ * kiotviet.routes.js - Đồng bộ KiotViet → Haravan
+ * Hỗ trợ đồng bộ: Tên, SKU, Giá bán, Giá vốn (Metafield), Hình ảnh, Tồn kho (location 3517900)
+ * Webhook: Tự động đồng bộ real-time các biến thể cùng nhóm khi có thay đổi trên KiotViet
+ */
+
+const express = require('express');
+const router = express.Router();
+const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
+
+// ========================= CONFIG =========================
+const KV_CLIENT_ID     = process.env.KIOTVIET_CLIENT_ID;
+const KV_CLIENT_SECRET = process.env.KIOTVIET_CLIENT_SECRET;
+const KV_RETAILER      = process.env.KIOTVIET_RETAILER;
+const HARAVAN_TOKEN    = process.env.HARAVAN_PRIVATE_TOKEN;
+const HARAVAN_SHOP     = 'boiboi-5.myharavan.com';
+const KV_TOKEN_URL     = 'https://id.kiotviet.vn/connect/token';
+const KV_API_BASE      = 'https://public.kiotapi.com';
+const NGROK_URL        = process.env.NGROK_PUBLIC_URL || 'https://arbitrary-deprive-dynasty.ngrok-free.dev';
+
+const LOG_FILE = path.join(__dirname, '../../sync_log.json');
+
+// Location ID mặc định của Haravan (Bối Bối Outlet / Kho New Era)
+const WEBSITE_LOCATION_ID = Number(process.env.WEBSITE_LOCATION_ID || 3517900);
+
+// ========================= TOKEN CACHE =========================
+let _kvToken = null;
+let _kvTokenExpiry = 0;
+
+async function getKVToken() {
+    if (_kvToken && Date.now() < _kvTokenExpiry) return _kvToken;
+    const res = await axios.post(KV_TOKEN_URL,
+        `grant_type=client_credentials&client_id=${KV_CLIENT_ID}&client_secret=${KV_CLIENT_SECRET}&scopes=PublicApi.Access`,
+        { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
+    );
+    _kvToken = res.data.access_token;
+    _kvTokenExpiry = Date.now() + (res.data.expires_in - 3600) * 1000;
+    console.log('🔑 [KiotViet] Token mới đã được cấp');
+    return _kvToken;
+}
+
+async function getKVHeaders() {
+    const token = await getKVToken();
+    return { 'Authorization': `Bearer ${token}`, 'Retailer': KV_RETAILER };
+}
+
+const getHVHeaders = () => ({
+    'Authorization': `Bearer ${HARAVAN_TOKEN}`,
+    'X-Haravan-Access-Token': HARAVAN_TOKEN,
+    'Content-Type': 'application/json'
+});
+
+// ========================= LOG =========================
+function readLog() {
+    try { if (fs.existsSync(LOG_FILE)) return JSON.parse(fs.readFileSync(LOG_FILE, 'utf8')); }
+    catch (e) {}
+    return [];
+}
+
+function addLog(sku, action, status, message, kv_cost = null) {
+    try {
+        const logs = readLog();
+        logs.unshift({ time: new Date().toISOString(), sku, action, status, message, kv_cost });
+        fs.writeFileSync(LOG_FILE, JSON.stringify(logs.slice(0, 500), null, 2));
+    } catch (e) { console.error('Lỗi ghi log:', e.message); }
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ========================= LẤY DỮ LIỆU KIOTVIET =========================
+
+// Lấy toàn bộ sản phẩm (phân trang tự động)
+async function fetchAllKVProducts() {
+    const headers = await getKVHeaders();
+    let all = [], pageSize = 100, currentItem = 0, total = null;
+    do {
+        const res = await axios.get(`${KV_API_BASE}/products`, {
+            headers,
+            params: { pageSize, currentItem, includeInventory: true }
+        });
+        const data = res.data;
+        if (total === null) total = data.total || 0;
+        const items = data.data || [];
+        all = all.concat(items);
+        currentItem += items.length;
+        console.log(`📦 [KiotViet] Tải: ${all.length}/${total}`);
+        if (items.length < pageSize) break;
+    } while (currentItem < total);
+    return all;
+}
+
+// Lấy chi tiết 1 sản phẩm theo ID
+async function fetchKVProductById(id) {
+    const headers = await getKVHeaders();
+    const res = await axios.get(`${KV_API_BASE}/products/${id}`, { headers });
+    return res.data;
+}
+
+// Gom nhóm các sản phẩm từ KiotViet có cùng tên
+function groupKVProductsByName(kvProducts, targetName) {
+    const group = {
+        masterCode: kvProducts[0].masterCode || kvProducts[0].code,
+        name: targetName,
+        fullName: kvProducts[0].name,
+        vendor: kvProducts[0].tradeMarkName || 'New Era',
+        categoryName: kvProducts[0].categoryName || '',
+        basePrice: kvProducts[0].basePrice,
+        images: [],
+        variants: []
+    };
+
+    for (const p of kvProducts) {
+        const cost = (p.inventories && p.inventories[0]) ? p.inventories[0].cost : (p.cost || 0);
+        const onHand = (p.inventories && p.inventories[0]) ? p.inventories[0].onHand : 0;
+
+        // Gom toàn bộ ảnh của các biến thể lại
+        if (p.images && p.images.length > 0) {
+            p.images.forEach(img => {
+                const imgUrl = typeof img === 'string' ? img : img.url;
+                if (imgUrl && !group.images.includes(imgUrl)) {
+                    group.images.push(imgUrl);
+                }
+            });
+        }
+
+        group.variants.push({
+            kv_id: p.id,
+            sku: p.code,
+            fullName: p.fullName || p.name,
+            basePrice: p.basePrice || group.basePrice,
+            cost: cost,
+            onHand: onHand,
+            attributes: p.attributes || []
+        });
+    }
+    return group;
+}
+
+// Gom nhóm toàn bộ danh sách KiotViet theo trường name (tên sản phẩm gốc)
+function groupByProductName(kvProducts) {
+    const groups = new Map();
+    for (const p of kvProducts) {
+        const key = p.name;
+        if (!groups.has(key)) {
+            groups.set(key, {
+                masterCode: p.masterCode || p.code,
+                name: p.name,
+                fullName: p.name,
+                vendor: p.tradeMarkName || 'New Era',
+                categoryName: p.categoryName || '',
+                basePrice: p.basePrice,
+                images: [],
+                variants: []
+            });
+        }
+        const group = groups.get(key);
+        const cost = (p.inventories && p.inventories[0]) ? p.inventories[0].cost : (p.cost || 0);
+        const onHand = (p.inventories && p.inventories[0]) ? p.inventories[0].onHand : 0;
+
+        if (p.images && p.images.length > 0) {
+            p.images.forEach(img => {
+                const imgUrl = typeof img === 'string' ? img : img.url;
+                if (imgUrl && !group.images.includes(imgUrl)) {
+                    group.images.push(imgUrl);
+                }
+            });
+        }
+
+        group.variants.push({
+            kv_id: p.id,
+            sku: p.code,
+            fullName: p.fullName || p.name,
+            basePrice: p.basePrice || group.basePrice,
+            cost: cost,
+            onHand: onHand,
+            attributes: p.attributes || []
+        });
+    }
+    return groups;
+}
+
+// ========================= MAP KV → HARAVAN =========================
+
+function mapGroupToHaravan(group) {
+    const hasVariants = group.variants.length > 1;
+
+    // Lấy danh sách tên thuộc tính (option names) từ các biến thể
+    const optionNames = [];
+    group.variants.forEach(v => {
+        (v.attributes || []).forEach(a => {
+            if (a.attributeName && !optionNames.includes(a.attributeName)) {
+                optionNames.push(a.attributeName);
+            }
+        });
+    });
+
+    const variants = group.variants.map(v => {
+        const attrMap = {};
+        (v.attributes || []).forEach(a => { attrMap[a.attributeName] = a.attributeValue; });
+
+        return {
+            sku: v.sku,
+            price: v.basePrice || group.basePrice || 0,
+            inventory_management: 'bizweb',
+            inventory_policy: 'continue',
+            option1: optionNames[0] ? (attrMap[optionNames[0]] || 'Default Title') : 'Default Title',
+            option2: optionNames[1] ? (attrMap[optionNames[1]] || null) : null,
+            option3: optionNames[2] ? (attrMap[optionNames[2]] || null) : null,
+        };
+    });
+
+    const product = {
+        title: group.name,
+        vendor: group.vendor,
+        product_type: group.categoryName,
+        variants,
+        options: optionNames.length > 0
+            ? optionNames.map(n => ({ name: n }))
+            : [{ name: 'Title' }]
+    };
+
+    if (group.images && group.images.length > 0) {
+        product.images = group.images.map(img => ({ src: img })).filter(i => i.src);
+    }
+
+    return product;
+}
+
+// Lưu giá vốn vào Metafield Haravan (API Haravan không cho sửa cost trực tiếp)
+async function saveCostMetafield(haravanProductId, variants) {
+    try {
+        const costMap = {};
+        variants.forEach(v => { if (v.sku) costMap[v.sku] = v.cost || 0; });
+        if (Object.keys(costMap).length === 0) return;
+
+        await axios.post(
+            `https://${HARAVAN_SHOP}/admin/products/${haravanProductId}/metafields.json`,
+            { metafield: { namespace: 'kiotviet_sync', key: 'cost_map', value: JSON.stringify(costMap), value_type: 'string' } },
+            { headers: getHVHeaders() }
+        );
+        console.log(`💰 [Cost] Đã lưu giá vốn product ${haravanProductId}:`, costMap);
+    } catch (e) {
+        console.warn('⚠️ Lỗi lưu giá vốn metafield:', e.response?.data || e.message);
+    }
+}
+
+// Đồng bộ tồn kho lên Haravan
+async function syncHVInventory(haravanProductId, kvVariants) {
+    let variants = [];
+    let allHaveIds = false;
+    let retries = 0;
+    const maxRetries = 6;
+
+    while (!allHaveIds && retries < maxRetries) {
+        try {
+            const res = await axios.get(`https://${HARAVAN_SHOP}/admin/products/${haravanProductId}.json?t=${Date.now()}`, { headers: getHVHeaders() });
+            variants = res.data.product.variants || [];
+            if (variants.length > 0) {
+                allHaveIds = variants.every(v => v.inventory_item_id != null);
+            }
+        } catch (err) {
+            console.error("Lỗi kiểm tra variant inventory_item_id:", err.response?.data || err.message);
+        }
+        if (!allHaveIds) {
+            retries++;
+            await sleep(1500 * retries);
+        }
+    }
+
+    for (let i = 0; i < variants.length; i++) {
+        const variant = variants[i];
+        const inventory_item_id = Number(variant.inventory_item_id);
+        if (!inventory_item_id) continue;
+
+        // Tìm tồn kho KiotViet tương ứng theo SKU
+        const kvVar = kvVariants.find(kv => kv.sku === variant.sku);
+        const quantity = kvVar ? (Number(kvVar.onHand) || 0) : 0;
+
+        try {
+            // Connect địa điểm
+            try {
+                await axios.post(`https://${HARAVAN_SHOP}/admin/inventory_levels/connect.json`, {
+                    location_id: WEBSITE_LOCATION_ID,
+                    inventory_item_id: inventory_item_id
+                }, { headers: getHVHeaders() });
+            } catch (e) {}
+
+            // Set tồn kho
+            await axios.post(`https://${HARAVAN_SHOP}/admin/inventory_levels/set.json`, {
+                location_id: WEBSITE_LOCATION_ID,
+                inventory_item_id: inventory_item_id,
+                available: quantity
+            }, { headers: getHVHeaders() });
+
+            console.log(`📦 [Inventory] Đã cập nhật tồn kho variant ${variant.sku}: ${quantity}`);
+        } catch (err) {
+            console.error(`❌ [Inventory] Lỗi set tồn kho cho ${variant.sku}:`, err.response?.data || err.message);
+        }
+    }
+}
+
+// Tìm sản phẩm Haravan theo SKU (kiểm tra trong variants)
+async function findHVProductBySKU(sku) {
+    try {
+        const res = await axios.get(
+            `https://${HARAVAN_SHOP}/admin/products.json?fields=id,title,variants&limit=250`,
+            { headers: getHVHeaders() }
+        );
+        for (const p of (res.data.products || [])) {
+            if ((p.variants || []).some(v => v.sku === sku)) return p;
+        }
+    } catch (e) { console.warn('Lỗi tìm SKU Haravan:', e.message); }
+    return null;
+}
+
+// Đồng bộ 1 nhóm sản phẩm lên Haravan
+async function syncGroupToHaravan(group) {
+    const masterSKU = group.masterCode;
+    try {
+        const haravanPayload = { product: mapGroupToHaravan(group) };
+        const firstSKU = group.variants[0]?.sku;
+        const existing = firstSKU ? await findHVProductBySKU(firstSKU) : null;
+
+        let haravanProduct;
+        if (existing) {
+            // Cập nhật sản phẩm có sẵn
+            haravanPayload.product.id = existing.id;
+            
+            // Map ID của variant Haravan cũ để không bị trùng SKU khi update
+            haravanPayload.product.variants = haravanPayload.product.variants.map(v => {
+                const match = existing.variants.find(hv_v => hv_v.sku === v.sku);
+                if (match) {
+                    v.id = match.id;
+                }
+                return v;
+            });
+
+            const res = await axios.put(
+                `https://${HARAVAN_SHOP}/admin/products/${existing.id}.json`,
+                haravanPayload, { headers: getHVHeaders() }
+            );
+            haravanProduct = res.data.product;
+            addLog(masterSKU, 'update', 'success', `Cập nhật: ${group.name} (${group.variants.length} biến thể)`, group.variants[0]?.cost);
+        } else {
+            // Tạo mới sản phẩm
+            const res = await axios.post(
+                `https://${HARAVAN_SHOP}/admin/products.json`,
+                haravanPayload, { headers: getHVHeaders() }
+            );
+            haravanProduct = res.data.product;
+            addLog(masterSKU, 'create', 'success', `Tạo mới: ${group.name} (${group.variants.length} biến thể)`, group.variants[0]?.cost);
+        }
+
+        // Đồng bộ giá vốn
+        await saveCostMetafield(haravanProduct.id, group.variants);
+
+        // Đồng bộ tồn kho
+        await syncHVInventory(haravanProduct.id, group.variants);
+
+        return { success: true, action: existing ? 'updated' : 'created', masterSKU, haravanId: haravanProduct.id, name: group.name };
+    } catch (e) {
+        const errMsg = e.response ? JSON.stringify(e.response.data) : e.message;
+        addLog(masterSKU, 'sync', 'error', errMsg);
+        return { success: false, masterSKU, error: errMsg };
+    }
+}
+
+// ========================= API ROUTES =========================
+
+// GET /api/kiotviet/status
+router.get('/status', async (req, res) => {
+    try {
+        const headers = await getKVHeaders();
+        const r = await axios.get(`${KV_API_BASE}/products?pageSize=1`, { headers });
+        res.json({ connected: true, retailer: KV_RETAILER, total_products: r.data.total || 0, message: '✅ Kết nối KiotViet thành công' });
+    } catch (e) {
+        res.status(500).json({ connected: false, message: '❌ Lỗi kết nối KiotViet', error: e.message });
+    }
+});
+
+// GET /api/kiotviet/products?page=1&pageSize=20
+router.get('/products', async (req, res) => {
+    try {
+        const pageSize = parseInt(req.query.pageSize) || 20;
+        const currentItem = (parseInt(req.query.page) - 1 || 0) * pageSize;
+        const headers = await getKVHeaders();
+        const response = await axios.get(`${KV_API_BASE}/products`, {
+            headers,
+            params: { pageSize, currentItem, includeInventory: true }
+        });
+        res.json(response.data);
+    } catch (e) {
+        res.status(500).json({ message: 'Lỗi lấy sản phẩm KiotViet', error: e.message });
+    }
+});
+
+// GET /api/kiotviet/products/:id
+router.get('/products/:id', async (req, res) => {
+    try {
+        const detail = await fetchKVProductById(req.params.id);
+        res.json(detail);
+    } catch (e) {
+        res.status(500).json({ message: 'Lỗi lấy chi tiết sản phẩm', error: e.message });
+    }
+});
+
+// POST /api/kiotviet/sync/one — Đồng bộ 1 sản phẩm theo kiotviet_id (bao gồm các biến thể cùng nhóm)
+router.post('/sync/one', async (req, res) => {
+    try {
+        const { kiotviet_id } = req.body;
+        if (!kiotviet_id) return res.status(400).json({ message: 'Thiếu kiotviet_id' });
+
+        const kvProduct = await fetchKVProductById(kiotviet_id);
+        const targetName = kvProduct.name;
+
+        // Lấy toàn bộ biến thể có cùng tên sản phẩm gốc
+        const headers = await getKVHeaders();
+        const resList = await axios.get(`${KV_API_BASE}/products`, {
+            headers,
+            params: { name: targetName, includeInventory: true, pageSize: 100 }
+        });
+        const kvProducts = resList.data.data || [];
+        if (kvProducts.length === 0) {
+            kvProducts.push(kvProduct);
+        }
+
+        const group = groupKVProductsByName(kvProducts, targetName);
+        const result = await syncGroupToHaravan(group);
+        res.json(result);
+    } catch (e) {
+        res.status(500).json({ message: 'Lỗi đồng bộ', error: e.response?.data || e.message });
+    }
+});
+
+// POST /api/kiotviet/sync/all — Đồng bộ toàn bộ (chạy nền, gom nhóm theo tên)
+router.post('/sync/all', async (req, res) => {
+    res.json({ message: '🚀 Bắt đầu đồng bộ toàn bộ trong nền. Xem /api/kiotviet/logs để theo dõi.' });
+
+    (async () => {
+        try {
+            console.log('🔄 [Sync All] Đang tải toàn bộ sản phẩm KiotViet...');
+            const all = await fetchAllKVProducts();
+            const groups = groupByProductName(all);
+            console.log(`📦 [Sync All] Gom nhóm: ${all.length} biến thể → ${groups.size} sản phẩm`);
+
+            let success = 0, error = 0;
+            for (const group of groups.values()) {
+                const result = await syncGroupToHaravan(group);
+                if (result.success) success++; else error++;
+                await sleep(500); // Tránh rate limit
+            }
+            console.log(`✅ [Sync All] Hoàn tất! Thành công: ${success}, Lỗi: ${error}`);
+        } catch (e) {
+            console.error('❌ [Sync All] Lỗi nghiêm trọng:', e.message);
+        }
+    })();
+});
+
+// GET /api/kiotviet/logs
+router.get('/logs', (req, res) => {
+    const limit = parseInt(req.query.limit) || 50;
+    res.json({ logs: readLog().slice(0, limit) });
+});
+
+// DELETE /api/kiotviet/logs
+router.delete('/logs', (req, res) => {
+    try {
+        fs.writeFileSync(LOG_FILE, JSON.stringify([], null, 2));
+        res.json({ message: 'Đã xóa log' });
+    } catch (e) {
+        res.status(500).json({ message: 'Lỗi xóa log' });
+    }
+});
+
+// ========================= WEBHOOK ENDPOINTS =========================
+
+// POST /api/kiotviet/webhook — Nhận dữ liệu real-time từ KiotViet
+router.post('/webhook', express.json({ type: '*/*' }), async (req, res) => {
+    res.status(200).send('ok');
+
+    const payload = req.body;
+    if (!payload) return;
+
+    const type = payload.Type || payload.type || '';
+    const notifications = payload.Notifications || payload.notifications || [];
+
+    console.log(`📨 [KiotViet Webhook] Loại: ${type}, Số mục: ${notifications.length}`);
+
+    (async () => {
+        for (const item of notifications) {
+            try {
+                if (type === 'product' || type === 'stockRemain') {
+                    const kvId = item.Id || item.id;
+                    if (!kvId) continue;
+
+                    console.log(`🔄 [Webhook] Nhận tín hiệu đồng bộ sản phẩm ID=${kvId}`);
+                    const kvProduct = await fetchKVProductById(kvId);
+                    const targetName = kvProduct.name;
+
+                    // Lấy tất cả biến thể cùng tên để sync chuẩn
+                    const headers = await getKVHeaders();
+                    const resList = await axios.get(`${KV_API_BASE}/products`, {
+                        headers,
+                        params: { name: targetName, includeInventory: true, pageSize: 100 }
+                    });
+                    const kvProducts = resList.data.data || [];
+                    if (kvProducts.length === 0) {
+                        kvProducts.push(kvProduct);
+                    }
+
+                    const group = groupKVProductsByName(kvProducts, targetName);
+                    const result = await syncGroupToHaravan(group);
+                    if (result.success) {
+                        console.log(`✅ [Webhook] Đồng bộ thành công: ${targetName}`);
+                    } else {
+                        console.error(`❌ [Webhook] Lỗi đồng bộ:`, result.error);
+                    }
+                }
+            } catch (e) {
+                console.error(`❌ [Webhook] Lỗi xử lý item:`, e.message);
+            }
+            await sleep(200);
+        }
+    })();
+});
+
+// GET /api/kiotviet/webhooks — Xem danh sách webhook đã đăng ký
+router.get('/webhooks', async (req, res) => {
+    try {
+        const headers = await getKVHeaders();
+        const r = await axios.get('https://public.kiotapi.com/webhooks', { headers });
+        res.json(r.data);
+    } catch (e) {
+        res.status(500).json({ message: 'Lỗi lấy danh sách webhook', error: e.message });
+    }
+});
+
+// DELETE /api/kiotviet/webhooks/:id — Xóa webhook
+router.delete('/webhooks/:id', async (req, res) => {
+    try {
+        const headers = await getKVHeaders();
+        await axios.delete(`https://public.kiotapi.com/webhooks/${req.params.id}`, { headers });
+        res.json({ message: 'Đã xóa webhook' });
+    } catch (e) {
+        res.status(500).json({ message: 'Lỗi xóa webhook', error: e.message });
+    }
+});
+
+// POST /api/kiotviet/webhooks/register — Đăng ký lại webhook
+router.post('/webhooks/register', async (req, res) => {
+    try {
+        const baseUrl = req.body.url || NGROK_URL;
+        const headers = await getKVHeaders();
+        const webhookUrl = baseUrl.replace(/\/$/, '') + '/api/kiotviet/webhook';
+        const results = [];
+
+        for (const type of ['product', 'stockRemain']) {
+            try {
+                await axios.post('https://public.kiotapi.com/webhooks', { type, url: webhookUrl }, { headers });
+                results.push({ type, status: 'registered', url: webhookUrl });
+                console.log(`✅ Đã đăng ký webhook ${type}: ${webhookUrl}`);
+            } catch (e) {
+                results.push({ type, status: 'error', error: e.response?.data || e.message });
+            }
+        }
+        res.json({ results, webhookUrl });
+    } catch (e) {
+        res.status(500).json({ message: 'Lỗi đăng ký webhook', error: e.message });
+    }
+});
+
+// Tự động đăng ký webhook khi server online
+async function registerWebhooksAutomatically(baseUrl) {
+    try {
+        console.log(`📡 [KiotViet Webhook] Đang tự động dọn dẹp và đăng ký mới webhook với URL: ${baseUrl}`);
+        const headers = await getKVHeaders();
+        const webhookUrl = baseUrl.replace(/\/$/, '') + '/api/kiotviet/webhook';
+
+        // 1. Lấy và dọn dẹp các webhook cũ
+        try {
+            const listRes = await axios.get('https://public.kiotapi.com/webhooks', { headers });
+            const currentWebhooks = listRes.data.data || [];
+            for (const wh of currentWebhooks) {
+                if (wh.id) {
+                    await axios.delete(`https://public.kiotapi.com/webhooks/${wh.id}`, { headers });
+                    console.log(`🗑 [KiotViet Webhook] Đã xóa webhook cũ ID: ${wh.id}`);
+                }
+            }
+        } catch (e) {
+            console.log('⚠️ [KiotViet Webhook] Lỗi khi dọn dẹp webhook cũ:', e.message);
+        }
+
+        // 2. Đăng ký các webhook mới
+        for (const type of ['product', 'stockRemain']) {
+            try {
+                await axios.post('https://public.kiotapi.com/webhooks', { type, url: webhookUrl }, { headers });
+                console.log(`✅ [KiotViet Webhook] Đăng ký tự động thành công loại: ${type}`);
+            } catch (e) {
+                console.error(`❌ [KiotViet Webhook] Đăng ký tự động thất bại loại ${type}:`, e.response?.data || e.message);
+            }
+        }
+    } catch (e) {
+        console.error('❌ [KiotViet Webhook] Lỗi trong quá trình đăng ký tự động:', e.message);
+    }
+}
+
+router.registerWebhooksAutomatically = registerWebhooksAutomatically;
+module.exports = router;
