@@ -9,6 +9,7 @@ const router = express.Router();
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 // ========================= CONFIG =========================
 const KV_CLIENT_ID     = process.env.KIOTVIET_CLIENT_ID;
@@ -18,9 +19,11 @@ const HARAVAN_TOKEN    = process.env.HARAVAN_PRIVATE_TOKEN;
 const HARAVAN_SHOP     = 'boiboi-5.myharavan.com';
 const KV_TOKEN_URL     = 'https://id.kiotviet.vn/connect/token';
 const KV_API_BASE      = 'https://public.kiotapi.com';
-const NGROK_URL        = process.env.NGROK_PUBLIC_URL || 'https://arbitrary-deprive-dynasty.ngrok-free.dev';
+const NGROK_URL        = process.env.NGROK_PUBLIC_URL || '';
 
-const LOG_FILE = path.join(__dirname, '../../sync_log.json');
+// Dùng os.tmpdir() để tương thích với Render.com (ephemeral filesystem)
+// Log sẽ bị reset khi server restart, nhưng không crash
+const LOG_FILE = path.join(os.tmpdir(), 'sync_log.json');
 
 // Location ID mặc định của Haravan (Bối Bối Outlet / Kho New Era)
 const WEBSITE_LOCATION_ID = Number(process.env.WEBSITE_LOCATION_ID || 3517900);

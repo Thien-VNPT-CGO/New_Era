@@ -42,6 +42,19 @@ app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+// ========================= ERROR HANDLERS =========================
+
+// 404 handler: Trả về JSON thay vì plain text "Not Found" (fix cho Express 5)
+app.use((req, res) => {
+    res.status(404).json({ error: 'Not Found', path: req.path });
+});
+
+// Global error handler: Bắt mọi lỗi chưa được xử lý
+app.use((err, req, res, next) => {
+    console.error('❌ Server Error:', err.message);
+    res.status(err.status || 500).json({ error: err.message || 'Internal Server Error' });
+});
+
 // Khởi chạy Server
 app.listen(PORT, async () => {
     console.log(`🚀 Server đang chạy tại cổng: ${PORT}`);
