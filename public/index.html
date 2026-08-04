@@ -279,7 +279,7 @@
 
     <!-- ===== PRODUCTS ===== -->
     <div id="tab-products">
-        <div class="toolbar">
+    <div class="toolbar">
             <div class="toolbar-title">Danh sách sản phẩm KiotViet</div>
             <input type="text" class="search-input" id="searchInput" placeholder="Tìm tên, SKU, thương hiệu..." oninput="filterProducts()">
             <select class="select-input" id="sortSelect" onchange="filterProducts()">
@@ -289,8 +289,12 @@
                 <option value="cost_desc">Giá vốn cao→thấp</option>
                 <option value="stock_desc">Tồn kho cao→thấp</option>
             </select>
+            <select class="select-input" id="retailerSelect" onchange="onRetailerChange()" title="Chọn cửa hàng KiotViet">
+                <option value="">⏳ Đang tải...</option>
+            </select>
             <button class="btn btn-ghost" onclick="loadProducts()">🔄</button>
-            <button class="btn btn-success" id="syncAllBtn" onclick="openModal('syncAll')">⚡ Đồng bộ tất cả</button>
+            <button class="btn btn-success" id="syncAllBtn" onclick="openModal('syncAll')">⚡ Sync cửa hàng này</button>
+            <button class="btn btn-primary" id="syncAllRetailersBtn" onclick="openModal('syncAllRetailers')" title="Đồng bộ tất cả cửa hàng">🌐 Sync tất cả</button>
         </div>
 
         <div class="sync-progress" id="syncProgress">
@@ -377,18 +381,53 @@ let currentPage = 1;
 const PAGE_SIZE = 24; // chia đều grid 4 cột
 let kvTotal = 0;
 let pendingAction = null;
+let currentRetailer = ''; // retailer đang được chọn
 
 // ===================== INIT =====================
 document.addEventListener('DOMContentLoaded', () => {
+    loadRetailers();
     checkStatus();
-    loadProducts();
     loadLogs();
 });
+
+// ===================== RETAILERS =====================
+async function loadRetailers() {
+    try {
+        const r = await fetch('/api/kiotviet/retailers');
+        const d = await r.json();
+        const sel = document.getElementById('retailerSelect');
+        const retailers = d.retailers || [];
+        if (retailers.length === 0) {
+            sel.innerHTML = '<option value="">⚠️ Chưa có retailer</option>';
+            return;
+        }
+        sel.innerHTML = retailers.map(r =>
+            `<option value="${r.id}">🏪 ${r.label}</option>`
+        ).join('');
+        currentRetailer = retailers[0].id;
+        // Load sản phẩm sau khi đã có retailer
+        loadProducts();
+        checkStatus();
+    } catch(e) {
+        document.getElementById('retailerSelect').innerHTML = '<option value="motlab">🏪 motlab</option>';
+        currentRetailer = 'motlab';
+        loadProducts();
+        checkStatus();
+    }
+}
+
+function onRetailerChange() {
+    currentRetailer = document.getElementById('retailerSelect').value;
+    currentPage = 1;
+    checkStatus();
+    loadProducts();
+    showToast(`🏖️ Đã chuyển sang cửa hàng: ${currentRetailer}`, 'info', 2000);
+}
 
 // ===================== STATUS =====================
 async function checkStatus() {
     try {
-        const r = await fetch('/api/kiotviet/status');
+        const r = await fetch(`/api/kiotviet/status${currentRetailer ? '?retailer='+currentRetailer : ''}`);
         const d = await r.json();
         kvTotal = d.total_products || 0;
         document.getElementById('kvTotal').textContent = kvTotal.toLocaleString('vi-VN');
@@ -406,7 +445,8 @@ async function loadProducts(page = 1) {
     grid.innerHTML = '<div class="empty-state"><div class="spinner"></div><br/><br/>Đang tải từ KiotViet...</div>';
 
     try {
-        const res = await fetch(`/api/kiotviet/products?page=${page}&pageSize=${PAGE_SIZE}`);
+        const retailerParam = currentRetailer ? `&retailer=${currentRetailer}` : '';
+        const res = await fetch(`/api/kiotviet/products?page=${page}&pageSize=${PAGE_SIZE}${retailerParam}`);
         const data = await res.json();
         allProducts = (data.data || []);
         filteredProducts = [...allProducts];
@@ -521,7 +561,7 @@ async function syncOne(kvId, name) {
         const res = await fetch('/api/kiotviet/sync/one', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ kiotviet_id: kvId })
+            body: JSON.stringify({ kiotviet_id: kvId, retailer: currentRetailer })
         });
         const d = await res.json();
         if (d.success) {
@@ -565,10 +605,16 @@ async function viewDetail(kvId) {
 function openModal(action) {
     pendingAction = action;
     if (action === 'syncAll') {
-        document.getElementById('modalTitle').textContent = '⚡ Đồng bộ toàn bộ sản phẩm';
-        document.getElementById('modalBody').innerHTML = `Hệ thống sẽ tải <strong>${kvTotal.toLocaleString('vi-VN')} sản phẩm</strong> từ KiotViet, gom nhóm theo biến thể và đồng bộ toàn bộ lên Haravan. Quá trình chạy <strong>nền</strong> và có thể mất vài phút.`;
+        document.getElementById('modalTitle').textContent = '⚡ Đồng bộ cửa hàng này';
+        document.getElementById('modalBody').innerHTML = `Hệ thống sẽ tải <strong>${kvTotal.toLocaleString('vi-VN')} sản phẩm</strong> từ KiotViet <strong>(${currentRetailer || 'mặc định'})</strong>, gom nhóm theo biến thể và đồng bộ lên Haravan.`;
         document.getElementById('modalConfirmBtn').textContent = '🚀 Bắt đầu';
         document.getElementById('modalConfirmBtn').onclick = () => { closeModal(); doSyncAll(); };
+    }
+    if (action === 'syncAllRetailers') {
+        document.getElementById('modalTitle').textContent = '🌐 Sync tất cả cửa hàng';
+        document.getElementById('modalBody').innerHTML = `Hệ thống sẽ tuần tự đồng bộ <strong>tất cả cửa hàng KiotViet</strong> đang cấu hình lên Haravan. Quá trình có thể mất <strong>vài phút đến vài chục phút</strong> tùy số lượng sản phẩm.`;
+        document.getElementById('modalConfirmBtn').textContent = '🌐 Bắt đầu tất cả';
+        document.getElementById('modalConfirmBtn').onclick = () => { closeModal(); doSyncAllRetailers(); };
     }
     document.getElementById('confirmModal').classList.remove('hidden');
 }
@@ -579,13 +625,29 @@ async function doSyncAll() {
     document.getElementById('syncProgress').classList.add('show');
     document.getElementById('progressText').textContent = 'Đang gửi lệnh...';
     try {
-        await fetch('/api/kiotviet/sync/all', { method: 'POST' });
-        showToast('🚀 Đồng bộ đang chạy trong nền!', 'info', 6000);
+        const retailerParam = currentRetailer ? `?retailer=${currentRetailer}` : '';
+        await fetch(`/api/kiotviet/sync/all${retailerParam}`, { method: 'POST' });
+        showToast(`🚀 Đang đồng bộ cửa hàng "${currentRetailer}"!`, 'info', 6000);
         document.getElementById('progressText').textContent = 'Đang chạy — xem tab Lịch sử để theo dõi';
         let n = 0;
         const iv = setInterval(() => { loadLogs(); n++; if(n>=30) clearInterval(iv); }, 5000);
     } catch(e) { showToast('❌ '+e.message, 'error'); }
-    finally { setTimeout(() => { btn.disabled=false; btn.innerHTML='⚡ Đồng bộ tất cả'; }, 3000); }
+    finally { setTimeout(() => { btn.disabled=false; btn.innerHTML='⚡ Sync cửa hàng này'; }, 3000); }
+}
+
+async function doSyncAllRetailers() {
+    const btn = document.getElementById('syncAllRetailersBtn');
+    btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Đang xử lý...';
+    document.getElementById('syncProgress').classList.add('show');
+    document.getElementById('progressText').textContent = 'Đang gửi lệnh sync tất cả cửa hàng...';
+    try {
+        await fetch('/api/kiotviet/sync/all-retailers', { method: 'POST' });
+        showToast('🌐 Đang đồng bộ TẤT CẢ cửa hàng trong nền!', 'info', 8000);
+        document.getElementById('progressText').textContent = 'Đang chạy tuần tự — xem tab Lịch sử để theo dõi';
+        let n = 0;
+        const iv = setInterval(() => { loadLogs(); n++; if(n>=60) clearInterval(iv); }, 5000);
+    } catch(e) { showToast('❌ '+e.message, 'error'); }
+    finally { setTimeout(() => { btn.disabled=false; btn.innerHTML='🌐 Sync tất cả'; }, 3000); }
 }
 
 // ===================== LOGS =====================

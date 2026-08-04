@@ -12,9 +12,37 @@ const path = require('path');
 const os = require('os');
 
 // ========================= CONFIG =========================
-const KV_CLIENT_ID     = process.env.KIOTVIET_CLIENT_ID;
-const KV_CLIENT_SECRET = process.env.KIOTVIET_CLIENT_SECRET;
-const KV_RETAILER      = process.env.KIOTVIET_RETAILER;
+
+// Hàm đọc tất cả retailer được cấu hình trong .env
+function buildRetailerConfigs() {
+    const retailers = [];
+
+    // Retailer 1 (mặc định)
+    if (process.env.KIOTVIET_CLIENT_ID && process.env.KIOTVIET_RETAILER) {
+        retailers.push({
+            id: process.env.KIOTVIET_RETAILER,
+            label: process.env.KIOTVIET_RETAILER,
+            clientId: process.env.KIOTVIET_CLIENT_ID,
+            clientSecret: process.env.KIOTVIET_CLIENT_SECRET,
+        });
+    }
+
+    // Retailer 2, 3, ... đọc tự động từ env KV2_*, KV3_*, ...
+    for (let i = 2; i <= 9; i++) {
+        const retailer = process.env[`KV${i}_RETAILER`];
+        const clientId = process.env[`KV${i}_CLIENT_ID`];
+        const clientSecret = process.env[`KV${i}_CLIENT_SECRET`];
+        if (retailer && clientId && clientSecret) {
+            retailers.push({ id: retailer, label: retailer, clientId, clientSecret });
+        }
+    }
+
+    return retailers;
+}
+
+const ALL_RETAILERS = buildRetailerConfigs();
+console.log(`✅ [KiotViet] Đã tải ${ALL_RETAILERS.length} retailer:`, ALL_RETAILERS.map(r => r.label).join(', '));
+
 const HARAVAN_TOKEN    = process.env.HARAVAN_PRIVATE_TOKEN;
 const HARAVAN_SHOP     = 'boiboi-5.myharavan.com';
 const KV_TOKEN_URL     = 'https://id.kiotviet.vn/connect/token';
@@ -28,25 +56,26 @@ const LOG_FILE = path.join(os.tmpdir(), 'sync_log.json');
 // Location ID mặc định của Haravan (Bối Bối Outlet / Kho New Era)
 const WEBSITE_LOCATION_ID = Number(process.env.WEBSITE_LOCATION_ID || 3517900);
 
-// ========================= TOKEN CACHE =========================
-let _kvToken = null;
-let _kvTokenExpiry = 0;
+// ========================= TOKEN CACHE (per-retailer) =========================
+// Cache token riêng cho từng retailer theo retailer.id
+const _tokenCache = {}; // { retailerId: { token, expiry } }
 
-async function getKVToken() {
-    if (_kvToken && Date.now() < _kvTokenExpiry) return _kvToken;
+async function getKVToken(retailer) {
+    const cache = _tokenCache[retailer.id];
+    if (cache && Date.now() < cache.expiry) return cache.token;
     const res = await axios.post(KV_TOKEN_URL,
-        `grant_type=client_credentials&client_id=${KV_CLIENT_ID}&client_secret=${KV_CLIENT_SECRET}&scopes=PublicApi.Access`,
+        `grant_type=client_credentials&client_id=${retailer.clientId}&client_secret=${retailer.clientSecret}&scopes=PublicApi.Access`,
         { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
     );
-    _kvToken = res.data.access_token;
-    _kvTokenExpiry = Date.now() + (res.data.expires_in - 3600) * 1000;
-    console.log('🔑 [KiotViet] Token mới đã được cấp');
-    return _kvToken;
+    const token = res.data.access_token;
+    _tokenCache[retailer.id] = { token, expiry: Date.now() + (res.data.expires_in - 3600) * 1000 };
+    console.log(`🔑 [KiotViet] Token mới cấp cho retailer: ${retailer.id}`);
+    return token;
 }
 
-async function getKVHeaders() {
-    const token = await getKVToken();
-    return { 'Authorization': `Bearer ${token}`, 'Retailer': KV_RETAILER };
+async function getKVHeaders(retailer) {
+    const token = await getKVToken(retailer);
+    return { 'Authorization': `Bearer ${token}`, 'Retailer': retailer.id };
 }
 
 const getHVHeaders = () => ({
@@ -74,9 +103,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ========================= LẤY DỮ LIỆU KIOTVIET =========================
 
-// Lấy toàn bộ sản phẩm (phân trang tự động)
-async function fetchAllKVProducts() {
-    const headers = await getKVHeaders();
+// Lấy toàn bộ sản phẩm của một retailer (phân trang tự động)
+async function fetchAllKVProducts(retailer) {
+    const headers = await getKVHeaders(retailer);
     let all = [], pageSize = 100, currentItem = 0, total = null;
     do {
         const res = await axios.get(`${KV_API_BASE}/products`, {
@@ -88,15 +117,16 @@ async function fetchAllKVProducts() {
         const items = data.data || [];
         all = all.concat(items);
         currentItem += items.length;
-        console.log(`📦 [KiotViet] Tải: ${all.length}/${total}`);
+        console.log(`📦 [KiotViet][${retailer.id}] Tải: ${all.length}/${total}`);
         if (items.length < pageSize) break;
     } while (currentItem < total);
     return all;
 }
 
-// Lấy chi tiết 1 sản phẩm theo ID
-async function fetchKVProductById(id) {
-    const headers = await getKVHeaders();
+// Lấy chi tiết 1 sản phẩm theo ID từ retailer cụ thể
+async function fetchKVProductById(id, retailer) {
+    const r = retailer || ALL_RETAILERS[0];
+    const headers = await getKVHeaders(r);
     const res = await axios.get(`${KV_API_BASE}/products/${id}`, { headers });
     return res.data;
 }
@@ -372,62 +402,76 @@ async function syncGroupToHaravan(group) {
 
 // ========================= API ROUTES =========================
 
-// GET /api/kiotviet/status
+// GET /api/kiotviet/retailers — Danh sách retailer đang cấu hình
+router.get('/retailers', (req, res) => {
+    res.json({ retailers: ALL_RETAILERS.map(r => ({ id: r.id, label: r.label })) });
+});
+
+// GET /api/kiotviet/status?retailer=motlab
 router.get('/status', async (req, res) => {
     try {
-        const headers = await getKVHeaders();
+        // Nếu truyền retailer cụ thể thì dùng retailer đó, không thì dùng retailer đầu tiên
+        const retailerId = req.query.retailer;
+        const retailer = (retailerId ? ALL_RETAILERS.find(r => r.id === retailerId) : null) || ALL_RETAILERS[0];
+        if (!retailer) return res.status(404).json({ connected: false, message: 'Không tìm thấy retailer' });
+
+        const headers = await getKVHeaders(retailer);
         const r = await axios.get(`${KV_API_BASE}/products?pageSize=1`, { headers });
-        res.json({ connected: true, retailer: KV_RETAILER, total_products: r.data.total || 0, message: '✅ Kết nối KiotViet thành công' });
+        res.json({ connected: true, retailer: retailer.id, total_products: r.data.total || 0, message: '✅ Kết nối KiotViet thành công' });
     } catch (e) {
         res.status(500).json({ connected: false, message: '❌ Lỗi kết nối KiotViet', error: e.message });
     }
 });
 
-// GET /api/kiotviet/products?page=1&pageSize=20
+// GET /api/kiotviet/products?page=1&pageSize=20&retailer=motlab
 router.get('/products', async (req, res) => {
     try {
         const pageSize = parseInt(req.query.pageSize) || 20;
         const currentItem = (parseInt(req.query.page) - 1 || 0) * pageSize;
-        const headers = await getKVHeaders();
+        const retailerId = req.query.retailer;
+        const retailer = (retailerId ? ALL_RETAILERS.find(r => r.id === retailerId) : null) || ALL_RETAILERS[0];
+        const headers = await getKVHeaders(retailer);
         const response = await axios.get(`${KV_API_BASE}/products`, {
             headers,
             params: { pageSize, currentItem, includeInventory: true }
         });
-        res.json(response.data);
+        res.json({ ...response.data, _retailer: retailer.id });
     } catch (e) {
         res.status(500).json({ message: 'Lỗi lấy sản phẩm KiotViet', error: e.message });
     }
 });
 
-// GET /api/kiotviet/products/:id
+// GET /api/kiotviet/products/:id?retailer=motlab
 router.get('/products/:id', async (req, res) => {
     try {
-        const detail = await fetchKVProductById(req.params.id);
+        const retailerId = req.query.retailer;
+        const retailer = (retailerId ? ALL_RETAILERS.find(r => r.id === retailerId) : null) || ALL_RETAILERS[0];
+        const detail = await fetchKVProductById(req.params.id, retailer);
         res.json(detail);
     } catch (e) {
         res.status(500).json({ message: 'Lỗi lấy chi tiết sản phẩm', error: e.message });
     }
 });
 
-// POST /api/kiotviet/sync/one — Đồng bộ 1 sản phẩm theo kiotviet_id (bao gồm các biến thể cùng nhóm)
+// POST /api/kiotviet/sync/one — Đồng bộ 1 sản phẩm theo kiotviet_id
+// Body: { kiotviet_id, retailer? }
 router.post('/sync/one', async (req, res) => {
     try {
-        const { kiotviet_id } = req.body;
+        const { kiotviet_id, retailer: retailerId } = req.body;
         if (!kiotviet_id) return res.status(400).json({ message: 'Thiếu kiotviet_id' });
 
-        const kvProduct = await fetchKVProductById(kiotviet_id);
+        const retailer = (retailerId ? ALL_RETAILERS.find(r => r.id === retailerId) : null) || ALL_RETAILERS[0];
+        const kvProduct = await fetchKVProductById(kiotviet_id, retailer);
         const targetName = kvProduct.name;
 
         // Lấy toàn bộ biến thể có cùng tên sản phẩm gốc
-        const headers = await getKVHeaders();
+        const headers = await getKVHeaders(retailer);
         const resList = await axios.get(`${KV_API_BASE}/products`, {
             headers,
             params: { name: targetName, includeInventory: true, pageSize: 100 }
         });
         const kvProducts = resList.data.data || [];
-        if (kvProducts.length === 0) {
-            kvProducts.push(kvProduct);
-        }
+        if (kvProducts.length === 0) kvProducts.push(kvProduct);
 
         const group = groupKVProductsByName(kvProducts, targetName);
         const result = await syncGroupToHaravan(group);
@@ -437,16 +481,18 @@ router.post('/sync/one', async (req, res) => {
     }
 });
 
-// POST /api/kiotviet/sync/all — Đồng bộ toàn bộ (chạy nền, gom nhóm theo tên)
+// POST /api/kiotviet/sync/all?retailer=motlab — Đồng bộ toàn bộ 1 retailer (chạy nền)
 router.post('/sync/all', async (req, res) => {
-    res.json({ message: '🚀 Bắt đầu đồng bộ toàn bộ trong nền. Xem /api/kiotviet/logs để theo dõi.' });
+    const retailerId = req.query.retailer || req.body?.retailer;
+    const retailer = (retailerId ? ALL_RETAILERS.find(r => r.id === retailerId) : null) || ALL_RETAILERS[0];
+    res.json({ message: `🚀 Đang đồng bộ retailer "${retailer.id}" trong nền. Xem /api/kiotviet/logs để theo dõi.` });
 
     (async () => {
         try {
-            console.log('🔄 [Sync All] Đang tải toàn bộ sản phẩm KiotViet...');
-            const all = await fetchAllKVProducts();
+            console.log(`🔄 [Sync All][${retailer.id}] Đang tải toàn bộ sản phẩm KiotViet...`);
+            const all = await fetchAllKVProducts(retailer);
             const groups = groupByProductName(all);
-            console.log(`📦 [Sync All] Gom nhóm: ${all.length} biến thể → ${groups.size} sản phẩm`);
+            console.log(`📦 [Sync All][${retailer.id}] Gom nhóm: ${all.length} biến thể → ${groups.size} sản phẩm`);
 
             let success = 0, error = 0;
             for (const group of groups.values()) {
@@ -454,10 +500,45 @@ router.post('/sync/all', async (req, res) => {
                 if (result.success) success++; else error++;
                 await sleep(500); // Tránh rate limit
             }
-            console.log(`✅ [Sync All] Hoàn tất! Thành công: ${success}, Lỗi: ${error}`);
+            console.log(`✅ [Sync All][${retailer.id}] Hoàn tất! Thành công: ${success}, Lỗi: ${error}`);
         } catch (e) {
-            console.error('❌ [Sync All] Lỗi nghiêm trọng:', e.message);
+            console.error(`❌ [Sync All][${retailer.id}] Lỗi nghiêm trọng:`, e.message);
         }
+    })();
+});
+
+// POST /api/kiotviet/sync/all-retailers — Đồng bộ TẤT CẢ retailer cùng lúc (chạy nền tuần tự)
+router.post('/sync/all-retailers', async (req, res) => {
+    if (ALL_RETAILERS.length === 0) {
+        return res.status(400).json({ message: 'Không có retailer nào được cấu hình' });
+    }
+    res.json({
+        message: `🚀 Bắt đầu đồng bộ ${ALL_RETAILERS.length} retailer: ${ALL_RETAILERS.map(r => r.id).join(', ')}. Xem logs để theo dõi.`,
+        retailers: ALL_RETAILERS.map(r => r.id)
+    });
+
+    (async () => {
+        for (const retailer of ALL_RETAILERS) {
+            try {
+                console.log(`\n🔄 [Sync All-Retailers] Bắt đầu retailer: ${retailer.id}`);
+                const all = await fetchAllKVProducts(retailer);
+                const groups = groupByProductName(all);
+                console.log(`📦 [${retailer.id}] ${all.length} biến thể → ${groups.size} sản phẩm`);
+
+                let success = 0, error = 0;
+                for (const group of groups.values()) {
+                    const result = await syncGroupToHaravan(group);
+                    if (result.success) success++; else error++;
+                    await sleep(500);
+                }
+                console.log(`✅ [${retailer.id}] Thành công: ${success}, Lỗi: ${error}`);
+            } catch (e) {
+                console.error(`❌ [${retailer.id}] Lỗi:`, e.message);
+            }
+            // Nghỉ giữa các retailer để tránh overload
+            await sleep(2000);
+        }
+        console.log('🎉 [Sync All-Retailers] Đã đồng bộ xong tất cả retailer!');
     })();
 });
 
